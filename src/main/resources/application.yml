@@ -70,6 +70,9 @@ polaris:
     worker-id: ${POLARIS_RECONCILE_WORKER_ID:${HOSTNAME:local}-${random.uuid}}
     worker-concurrency: ${POLARIS_RECONCILE_WORKER_CONCURRENCY:1}
 
+    heartbeat-interval: 20s
+    max-cycle-duration: 5m
+
     poll-interval: 1s
     lease-duration: 2m
 

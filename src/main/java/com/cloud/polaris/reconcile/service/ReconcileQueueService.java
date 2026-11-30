@@ -8,6 +8,7 @@ import com.cloud.polaris.reconcile.service.model.ClaimedReconcileRequest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,23 @@ public class ReconcileQueueService {
 
         expired.forEach(request -> request.recoverExpiredLease(now));
         return expired.size();
+    }
+
+    @Transactional
+    public boolean renewLease(ClaimedReconcileRequest claimed, Duration leaseDuration) {
+        Objects.requireNonNull(claimed, "claimed must not be null");
+        Objects.requireNonNull(leaseDuration, "leaseDuration must not be null");
+        if (leaseDuration.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalArgumentException("Lease duration must be at least 1ms");
+        }
+
+        return reconcileRequestRepository.findByInstanceIdForUpdate(claimed.instanceId())
+                .map(request -> request.renewLease(
+                        claimed.claimToken(),
+                        Instant.now(),
+                        leaseDuration
+                ))
+                .orElse(false);
     }
 
     @Transactional

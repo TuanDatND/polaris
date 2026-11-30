@@ -16,13 +16,29 @@ public record ReconcileProperties(
         @Min(1) int workerConcurrency,
         Duration pollInterval,
         Duration recoveryInterval,
-        Duration shutdownTimeout
+        Duration shutdownTimeout,
+        Duration heartbeatInterval,
+        Duration maxCycleDuration
 ) {
     public ReconcileProperties {
         requireValidDuration(leaseDuration, "lease-duration");
         requireValidDuration(pollInterval, "poll-interval");
         requireValidDuration(recoveryInterval, "recovery-interval");
         requireValidDuration(shutdownTimeout, "shutdown-timeout");
+        requireValidDuration(heartbeatInterval, "heartbeat-interval");
+        requireValidDuration(maxCycleDuration, "max-cycle-duration");
+
+        if (heartbeatInterval.compareTo(leaseDuration) >= 0) {
+            throw new IllegalArgumentException(
+                    "heartbeat-interval must be shorter than lease-duration"
+            );
+        }
+
+        if (maxCycleDuration.compareTo(leaseDuration) < 0) {
+            throw new IllegalArgumentException(
+                    "max-cycle-duration must be at least lease-duration"
+            );
+        }
     }
 
     private static void requireValidDuration(

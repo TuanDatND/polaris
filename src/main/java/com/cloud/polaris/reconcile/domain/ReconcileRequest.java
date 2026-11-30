@@ -2,6 +2,7 @@ package com.cloud.polaris.reconcile.domain;
 
 import com.cloud.polaris.reconcile.exception.StaleReconcileRequestOwnerException;
 import jakarta.persistence.*;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -98,6 +99,28 @@ public class ReconcileRequest {
         claimedBy = Objects.requireNonNull(workerId);
         claimToken = Objects.requireNonNull(token);
         this.leaseExpiresAt = Objects.requireNonNull(leaseExpiresAt);
+    }
+
+    public boolean renewLease(UUID token, Instant now, Duration leaseDuration) {
+        Objects.requireNonNull(now, "now must not be null");
+        Objects.requireNonNull(leaseDuration, "leaseDuration must not be null");
+        if (leaseDuration.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalArgumentException("Lease duration must be at least 1ms");
+        }
+
+        if (status != ReconcileRequestStatus.RUNNING
+                || token == null
+                || !Objects.equals(claimToken, token)
+                || leaseExpiresAt == null
+                || !now.isBefore(leaseExpiresAt)) {
+            return false;
+        }
+
+        Instant newExpiry = now.plus(leaseDuration);
+        if (newExpiry.isAfter(leaseExpiresAt)) {
+            leaseExpiresAt = newExpiry;
+        }
+        return true;
     }
 
     public boolean recoverExpiredLease(Instant now) {

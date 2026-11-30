@@ -20,6 +20,7 @@ public final class ReconcileLane implements Runnable {
     private final ReconcileOrchestrator orchestrator;
     private final ReconcileProperties properties;
     private final BooleanSupplier acceptingWork;
+    private final ReconcileLeaseHeartbeatWorker heartbeatWorker;
 
     @Override
     public void run() {
@@ -41,7 +42,10 @@ public final class ReconcileLane implements Runnable {
                         request.instanceId()
                 );
 
-                orchestrator.reconcile(request);
+                try (ReconcileLeaseHeartbeatWorker.LeaseHeartbeatHandle ignored =
+                             heartbeatWorker.startHeartbeat(request)) {
+                    orchestrator.reconcile(request);
+                }
             }
         } catch (Exception exception) {
             log.error(
