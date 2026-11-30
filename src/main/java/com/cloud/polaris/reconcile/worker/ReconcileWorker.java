@@ -38,6 +38,7 @@ public class ReconcileWorker implements SmartLifecycle {
 
     private ScheduledThreadPoolExecutor executor;
     private ReconcileLeaseRecoveryWorker recoveryWorker;
+    private ReconcileLeaseHeartbeatWorker heartbeatWorker;
 
     @Override
     public void start() {
@@ -72,10 +73,18 @@ public class ReconcileWorker implements SmartLifecycle {
                 );
             }
 
+            if (heartbeatWorker == null) {
+                heartbeatWorker = new ReconcileLeaseHeartbeatWorker(
+                        queueService,
+                        properties
+                );
+            }
+
             laneTasks.clear();
 
             try {
                 recoveryWorker.start();
+                heartbeatWorker.start();
 
                 for (int laneId = 0;
                      laneId < properties.workerConcurrency();
@@ -86,7 +95,8 @@ public class ReconcileWorker implements SmartLifecycle {
                             queueService,
                             orchestrator,
                             properties,
-                            running::get
+                            running::get,
+                            heartbeatWorker
                     );
 
                     laneTasks.add(executor.scheduleWithFixedDelay(
@@ -155,12 +165,23 @@ public class ReconcileWorker implements SmartLifecycle {
                         TimeUnit.NANOSECONDS
                 );
 
-                if (!lanesStopped || !recoveryStopped) {
+                if (heartbeatWorker != null) {
+                    heartbeatWorker.requestStop();
+                }
+
+                boolean heartbeatStopped = heartbeatWorker == null
+                        || heartbeatWorker.awaitTermination(
+                        remainingNanos(startedAt, budgetNanos),
+                        TimeUnit.NANOSECONDS
+                );
+
+                if (!lanesStopped || !recoveryStopped || !heartbeatStopped) {
                     log.warn(
                             "Reconcile shutdown timed out: lanesStopped={}, "
-                                    + "recoveryStopped={}",
+                                    + "recoveryStopped={}, heartbeatStopped={}",
                             lanesStopped,
-                            recoveryStopped
+                            recoveryStopped,
+                            heartbeatStopped
                     );
 
                     forceStopExecutors();
@@ -196,6 +217,11 @@ public class ReconcileWorker implements SmartLifecycle {
         if (recoveryWorker != null) {
             recoveryWorker.requestStop();
             recoveryWorker.forceStop();
+        }
+
+        if (heartbeatWorker != null) {
+            heartbeatWorker.requestStop();
+            heartbeatWorker.forceStop();
         }
     }
 

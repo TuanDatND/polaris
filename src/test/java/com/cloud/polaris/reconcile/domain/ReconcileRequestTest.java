@@ -1,6 +1,7 @@
 package com.cloud.polaris.reconcile.domain;
 
 import com.cloud.polaris.reconcile.exception.StaleReconcileRequestOwnerException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -118,6 +119,60 @@ class ReconcileRequestTest {
                         "Stale reconcile request owner: "
                                 + request.getInstanceId()
                 );
+    }
+
+    @Test
+    void should_RenewLease_whenRunningWithMatchingTokenBeforeExpiry() {
+        ReconcileRequest request = readyRequest();
+        UUID token = UUID.randomUUID();
+        request.claim("worker-1", token, NOW.plusSeconds(30));
+
+        Instant renewAt = NOW.plusSeconds(10);
+        boolean renewed = request.renewLease(token, renewAt, Duration.ofSeconds(30));
+
+        assertThat(renewed).isTrue();
+        assertThat(request.getLeaseExpiresAt()).isEqualTo(renewAt.plusSeconds(30));
+    }
+
+    @Test
+    void should_NotShortenLease_whenNewExpiryIsEarlierThanCurrent() {
+        ReconcileRequest request = readyRequest();
+        UUID token = UUID.randomUUID();
+        Instant initialExpiry = NOW.plusSeconds(60);
+        request.claim("worker-1", token, initialExpiry);
+
+        boolean renewed = request.renewLease(token, NOW.plusSeconds(10), Duration.ofSeconds(10));
+
+        assertThat(renewed).isTrue();
+        assertThat(request.getLeaseExpiresAt()).isEqualTo(initialExpiry);
+    }
+
+    @Test
+    void should_NotRenewLease_whenTokenMismatchOrExpiredOrNotRunning() {
+        ReconcileRequest request = readyRequest();
+        UUID token = UUID.randomUUID();
+        Instant initialExpiry = NOW.plusSeconds(30);
+
+        assertThat(request.renewLease(token, NOW, Duration.ofSeconds(30))).isFalse();
+
+        request.claim("worker-1", token, initialExpiry);
+        assertThat(request.renewLease(UUID.randomUUID(), NOW.plusSeconds(10), Duration.ofSeconds(30)))
+                .isFalse();
+        assertThat(request.renewLease(token, initialExpiry, Duration.ofSeconds(30)))
+                .isFalse();
+        assertThat(request.getLeaseExpiresAt()).isEqualTo(initialExpiry);
+    }
+
+    @Test
+    void should_RejectNonPositiveLeaseDuration_whenRenewingLease() {
+        ReconcileRequest request = readyRequest();
+        UUID token = UUID.randomUUID();
+        request.claim("worker-1", token, NOW.plusSeconds(30));
+
+        assertThatThrownBy(() -> request.renewLease(token, NOW.plusSeconds(5), Duration.ZERO))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> request.renewLease(token, NOW.plusSeconds(5), Duration.ofSeconds(-1)))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private ReconcileRequest readyRequest() {
