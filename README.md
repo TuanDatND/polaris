@@ -1,4 +1,4 @@
-## Highlights:
+## Highlights
 
 - Multi-tenant instance management
 - Tenant quota admission control
