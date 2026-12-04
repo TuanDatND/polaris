@@ -2,12 +2,14 @@ package com.cloud.polaris.common.exception;
 
 import com.cloud.polaris.common.api.ErrorResponse;
 import com.cloud.polaris.instance.exception.IllegalStateTransitionException;
+import com.cloud.polaris.security.token.service.InvalidTokenException;
 import com.cloud.polaris.tenant.exception.QuotaExceededException;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -81,6 +83,28 @@ public class GlobalExceptionHandler {
                         "DATABASE_RESOURCE_ERROR",
                         "Database error",
                         HttpStatus.CONFLICT.value()
+                )
+        );
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ErrorResponse.of(
+                        "AUTHENTICATION_FAILED",
+                        "Invalid username or password",
+                        HttpStatus.UNAUTHORIZED.value()
+                )
+        );
+    }
+
+    @ExceptionHandler(InvalidTokenException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidToken(InvalidTokenException e) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(
+                ErrorResponse.of(
+                        "INVALID_TOKEN",
+                        e.getMessage(),
+                        HttpStatus.UNAUTHORIZED.value()
                 )
         );
     }

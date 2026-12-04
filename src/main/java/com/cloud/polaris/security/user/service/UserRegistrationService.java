@@ -11,6 +11,7 @@ import com.cloud.polaris.security.user.repository.AppUserRepository;
 import com.cloud.polaris.tenant.domain.Tenant;
 import com.cloud.polaris.tenant.repository.TenantRepository;
 import java.util.Locale;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -27,23 +28,38 @@ public class UserRegistrationService {
 
     @Transactional
     public UserResponse register(RegisterUserRequest request) {
-        Tenant tenant = tenantRepository.findById(request.tenantId()).orElseThrow(() -> new ResourceNotFoundException("tenant not found"));
-
         String normalizedUsername = request.username()
                 .trim()
                 .toLowerCase(Locale.ROOT);
-        if(appUserRepository.existsByUsername(normalizedUsername)) {
-            throw new DuplicateResourceException("username has already been registered");
+
+        if (appUserRepository.existsByUsername(normalizedUsername)) {
+            throw new DuplicateResourceException("Username has already been registered");
         }
 
+        Tenant tenant = resolveOrCreateTenant(request.tenantId(), normalizedUsername);
+
         String encodedPassword = passwordEncoder.encode(request.password());
+        AppUser user = appUserRepository.save(AppUser.create(normalizedUsername, encodedPassword));
 
-        AppUser user = AppUser.create(normalizedUsername, encodedPassword);
-
-        appUserRepository.save(user);
         TenantMembership membership = TenantMembership.create(tenant, user);
         tenantMembershipRepository.save(membership);
 
         return UserResponse.from(user, tenant);
+    }
+
+    public Tenant createPersonalTenant(String baseUsername) {
+        String candidate = baseUsername;
+        if (tenantRepository.existsByUsername(candidate)) {
+            candidate = baseUsername + "-" + UUID.randomUUID().toString().substring(0, 8);
+        }
+        return tenantRepository.save(Tenant.create(candidate, null, null, null));
+    }
+
+    private Tenant resolveOrCreateTenant(UUID tenantId, String normalizedUsername) {
+        if (tenantId != null) {
+            return tenantRepository.findById(tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Tenant not found: " + tenantId));
+        }
+        return createPersonalTenant(normalizedUsername);
     }
 }

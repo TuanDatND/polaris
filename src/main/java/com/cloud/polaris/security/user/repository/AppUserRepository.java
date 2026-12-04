@@ -9,5 +9,9 @@ public interface AppUserRepository extends JpaRepository<AppUser, UUID> {
 
     Optional<AppUser> findByUsername(String username);
 
+    Optional<AppUser> findByGoogleSub(String googleSub);
+
+    Optional<AppUser> findByEmail(String email);
+
     boolean existsByUsername(String username);
 }
