@@ -2,10 +2,8 @@ package com.cloud.polaris.security.user.service;
 
 import com.cloud.polaris.security.user.domain.AppUser;
 import com.cloud.polaris.security.user.repository.AppUserRepository;
-import java.util.Collections;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -21,17 +19,17 @@ public class AppUserDetailsService implements UserDetailsService {
     @Override
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String username) throws UsernameNotFoundException {
-
         String normalizedUsername = username
                 .trim()
                 .toLowerCase(Locale.ROOT);
 
-        AppUser appUser = appUserRepository.findByUsername(normalizedUsername).orElseThrow(() -> new UsernameNotFoundException( "Invalid username or password"));
+        AppUser appUser = appUserRepository.findByUsername(normalizedUsername)
+                .orElseThrow(() -> new UsernameNotFoundException("Invalid username or password"));
 
-        return User.withUsername(appUser.getUsername())
-                .password(appUser.getPasswordHash())
-                .disabled(!appUser.isEnabled())
-                .authorities(Collections.emptyList())
-                .build();
+        if (appUser.getPasswordHash() == null || appUser.getPasswordHash().isBlank()) {
+            throw new UsernameNotFoundException("Invalid username or password");
+        }
+
+        return AppUserPrincipal.from(appUser);
     }
 }

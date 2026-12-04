@@ -89,7 +89,7 @@ class InstanceReconcilePlannerTest {
     }
 
     @Test
-    void should_Wait_whenProvisioningIsActive() {
+    void should_Stop_whenProvisionedInstanceIsRunningAndDesiredStopped() {
         ReconcileDecision decision = planner.plan(
                 new InstanceSnapshot(
                         DesiredState.STOPPED,
@@ -99,7 +99,21 @@ class InstanceReconcilePlannerTest {
                 )
         );
 
-        assertThat(decision).isEqualTo(ReconcileDecision.WAIT);
+        assertThat(decision).isEqualTo(ReconcileDecision.STOP);
+    }
+
+    @Test
+    void should_Create_whenProvisioningNotCompletedAndObservedMissing() {
+        ReconcileDecision decision = planner.plan(
+                new InstanceSnapshot(
+                        DesiredState.RUNNING,
+                        CurrentState.PROVISIONING,
+                        ProviderObservedState.MISSING,
+                        false
+                )
+        );
+
+        assertThat(decision).isEqualTo(ReconcileDecision.CREATE);
     }
 
     @Test
