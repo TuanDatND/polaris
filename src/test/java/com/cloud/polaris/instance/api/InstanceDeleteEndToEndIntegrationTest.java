@@ -6,6 +6,9 @@ import com.cloud.polaris.reconcile.repository.ReconcileRequestRepository;
 import com.cloud.polaris.reconcile.service.ReconcileOrchestrator;
 import com.cloud.polaris.reconcile.service.ReconcileQueueService;
 import com.cloud.polaris.reconcile.service.model.ClaimedReconcileRequest;
+import com.cloud.polaris.security.iam.repository.TenantMembershipRepository;
+import com.cloud.polaris.security.user.domain.AppUser;
+import com.cloud.polaris.security.user.repository.AppUserRepository;
 import com.cloud.polaris.tenant.repository.TenantRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -13,12 +16,14 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -29,17 +34,18 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers
+@Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "polaris.reconcile.worker-enabled=false",
         "polaris.legacy-reconciliation.enabled=false"
 })
-@AutoConfigureMockMvc(addFilters = false)
+@AutoConfigureMockMvc
 class InstanceDeleteEndToEndIntegrationTest {
 
     @Container
@@ -67,16 +73,30 @@ class InstanceDeleteEndToEndIntegrationTest {
     @Autowired
     ReconcileRequestRepository reconcileRequestRepository;
     @Autowired
+    AppUserRepository appUserRepository;
+    @Autowired
+    TenantMembershipRepository tenantMembershipRepository;
+    @Autowired
     JdbcTemplate jdbcTemplate;
 
     @MockitoBean
     com.cloud.polaris.provider.ComputeProvider computeProvider;
 
+    private AppUser testUser;
+
+    @BeforeEach
+    void setUpUser() {
+        testUser = appUserRepository.save(
+                AppUser.create("delete-e2e-user", "$2a$12$dummyhashvalueforintegrationtest1234567890")
+        );
+    }
 
     @AfterEach
     void cleanDatabase() {
         reconcileRequestRepository.deleteAll();
         instanceRepository.deleteAll();
+        tenantMembershipRepository.deleteAll();
+        appUserRepository.deleteAll();
         tenantRepository.deleteAll();
     }
 
@@ -101,6 +121,7 @@ class InstanceDeleteEndToEndIntegrationTest {
                 );
 
         mockMvc.perform(delete("/api/v1/instances/{instanceId}", instanceId)
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenantId))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.desiredState").value("DELETED"))
@@ -135,6 +156,7 @@ class InstanceDeleteEndToEndIntegrationTest {
 
     private UUID createTenant() throws Exception {
         String response = mockMvc.perform(post("/api/v1/tenants")
+                        .with(userJwt())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
@@ -155,6 +177,7 @@ class InstanceDeleteEndToEndIntegrationTest {
 
     private UUID createInstance(UUID tenantId) throws Exception {
         String response = mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenantId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -171,6 +194,12 @@ class InstanceDeleteEndToEndIntegrationTest {
                 .getContentAsString();
 
         return UUID.fromString(objectMapper.readTree(response).get("id").asText());
+    }
+
+    private SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor userJwt() {
+        return jwt().jwt(j -> j
+                .subject(testUser.getId().toString())
+                .claim("username", testUser.getUsername()));
     }
 
     private void runOneReconcileCycle(UUID instanceId) {

@@ -1,10 +1,13 @@
 package com.cloud.polaris.instance.api;
 
 import com.cloud.polaris.instance.repository.InstanceRepository;
-import com.cloud.polaris.task.domain.TaskStatus;
-import com.cloud.polaris.task.domain.TaskType;
-import com.cloud.polaris.task.repository.TaskRepository;
-import com.cloud.polaris.task.worker.TaskWorker;
+import com.cloud.polaris.reconcile.domain.ReconcileRequestStatus;
+import com.cloud.polaris.reconcile.repository.ReconcileRequestRepository;
+import com.cloud.polaris.reconcile.worker.ReconcileWorker;
+import com.cloud.polaris.security.iam.domain.TenantMembership;
+import com.cloud.polaris.security.iam.repository.TenantMembershipRepository;
+import com.cloud.polaris.security.user.domain.AppUser;
+import com.cloud.polaris.security.user.repository.AppUserRepository;
 import com.cloud.polaris.tenant.domain.Tenant;
 import com.cloud.polaris.tenant.repository.TenantRepository;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,6 +19,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -25,14 +29,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@Testcontainers
-@SpringBootTest
-@AutoConfigureMockMvc(addFilters = false)
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(properties = "polaris.reconcile.worker-enabled=false")
+@AutoConfigureMockMvc
 class InstanceApiIntegrationTest {
 
     @Container
@@ -52,25 +57,38 @@ class InstanceApiIntegrationTest {
     @Autowired
     InstanceRepository instanceRepository;
     @Autowired
-    TaskRepository taskRepository;
+    ReconcileRequestRepository reconcileRequestRepository;
+    @Autowired
+    AppUserRepository appUserRepository;
+    @Autowired
+    TenantMembershipRepository tenantMembershipRepository;
     @Autowired
     ObjectMapper objectMapper;
 
     @MockitoBean
-    TaskWorker taskWorker;
+    ReconcileWorker reconcileWorker;
+
+    private AppUser testUser;
 
     @BeforeEach
     void cleanDatabase() {
-        taskRepository.deleteAll();
+        reconcileRequestRepository.deleteAll();
         instanceRepository.deleteAll();
+        tenantMembershipRepository.deleteAll();
+        appUserRepository.deleteAll();
         tenantRepository.deleteAll();
+
+        testUser = appUserRepository.save(
+                AppUser.create("api-test-user", "$2a$12$dummyhashvalueforintegrationtest1234567890")
+        );
     }
 
     @Test
     void should_CreateInstance_when_RequestValid() throws Exception {
-        Tenant tenant = tenantRepository.save(Tenant.create("tenant-a", 2, 1024, 2));
+        Tenant tenant = createTenantWithMembership("tenant-a", 2, 1024, 2);
 
         mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -93,20 +111,20 @@ class InstanceApiIntegrationTest {
         assertThat(updatedTenant.getAllocatedRamMb()).isEqualTo(512);
         assertThat(updatedTenant.getAllocatedInstanceCount()).isEqualTo(1);
 
-        assertThat(taskRepository.findAll())
+        assertThat(reconcileRequestRepository.findAll())
                 .singleElement()
-                .satisfies(task -> {
-                    assertThat(task.getType()).isEqualTo(TaskType.CREATE_INSTANCE);
-                    assertThat(task.getStatus()).isEqualTo(TaskStatus.QUEUED);
-                    assertThat(task.getTenant().getId()).isEqualTo(tenant.getId());
+                .satisfies(request -> {
+                    assertThat(request.getStatus()).isEqualTo(ReconcileRequestStatus.READY);
+                    assertThat(request.getRequestedGeneration()).isEqualTo(1L);
                 });
     }
 
     @Test
     void should_RejectCreateInstance_when_QuotaExceeded() throws Exception {
-        Tenant tenant = tenantRepository.save(Tenant.create("tenant-a", 1, 512, 1));
+        Tenant tenant = createTenantWithMembership("tenant-a", 1, 512, 1);
 
         mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -129,7 +147,7 @@ class InstanceApiIntegrationTest {
 
     @Test
     void should_RejectCreateInstance_when_NameDuplicatedInSameTenant() throws Exception {
-        Tenant tenant = tenantRepository.save(Tenant.create("tenant-a", 4, 2048, 5));
+        Tenant tenant = createTenantWithMembership("tenant-a", 4, 2048, 5);
 
         String body = """
                 {
@@ -141,12 +159,14 @@ class InstanceApiIntegrationTest {
                 """;
 
         mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isAccepted());
 
         mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -156,9 +176,10 @@ class InstanceApiIntegrationTest {
 
     @Test
     void should_ReturnValidationError_when_CpuInvalid() throws Exception {
-        Tenant tenant = tenantRepository.save(Tenant.create("tenant-a", 2, 1024, 2));
+        Tenant tenant = createTenantWithMembership("tenant-a", 2, 1024, 2);
 
         mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -175,9 +196,10 @@ class InstanceApiIntegrationTest {
 
     @Test
     void should_GetInstance_when_InstanceBelongsToTenant() throws Exception {
-        Tenant tenant = tenantRepository.save(Tenant.create("tenant-a", 2, 1024, 2));
+        Tenant tenant = createTenantWithMembership("tenant-a", 2, 1024, 2);
 
         String response = mockMvc.perform(post("/api/v1/instances")
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -197,10 +219,23 @@ class InstanceApiIntegrationTest {
         UUID instanceId = UUID.fromString(json.get("id").asText());
 
         mockMvc.perform(get("/api/v1/instances/{id}", instanceId)
+                        .with(userJwt())
                         .header("X-Tenant-Id", tenant.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(instanceId.toString()))
                 .andExpect(jsonPath("$.desiredState").value("RUNNING"))
                 .andExpect(jsonPath("$.currentState").value("PENDING"));
+    }
+
+    private Tenant createTenantWithMembership(String name, int cpu, int ramMb, int instanceCount) {
+        Tenant tenant = tenantRepository.save(Tenant.create(name, cpu, ramMb, instanceCount));
+        tenantMembershipRepository.save(TenantMembership.create(tenant, testUser));
+        return tenant;
+    }
+
+    private SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor userJwt() {
+        return jwt().jwt(j -> j
+                .subject(testUser.getId().toString())
+                .claim("username", testUser.getUsername()));
     }
 }
