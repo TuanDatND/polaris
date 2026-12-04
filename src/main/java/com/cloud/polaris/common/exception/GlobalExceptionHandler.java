@@ -109,6 +109,17 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(TenantIsolationException.class)
+    public ResponseEntity<ErrorResponse> handleTenantIsolation(TenantIsolationException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(
+                ErrorResponse.of(
+                        "TENANT_ACCESS_DENIED",
+                        e.getMessage(),
+                        HttpStatus.FORBIDDEN.value()
+                )
+        );
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnexpected(Exception e) {
         return ResponseEntity

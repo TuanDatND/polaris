@@ -1,6 +1,7 @@
 package com.cloud.polaris.security.auth.service;
 
 import com.cloud.polaris.security.auth.api.AuthTokenResponse;
+import com.cloud.polaris.security.auth.api.GoogleLoginRequest;
 import com.cloud.polaris.security.auth.api.LoginRequest;
 import com.cloud.polaris.security.auth.api.LogoutRequest;
 import com.cloud.polaris.security.auth.api.RefreshTokenRequest;
@@ -27,6 +28,7 @@ public class AuthService {
     private final AppUserRepository appUserRepository;
     private final UserRegistrationService userRegistrationService;
     private final TokenService tokenService;
+    private final GoogleIdTokenVerifier googleIdTokenVerifier;
 
     public UserResponse register(RegisterUserRequest request) {
         return userRegistrationService.register(request);
@@ -48,6 +50,12 @@ public class AuthService {
         AppUser user = appUserRepository.findById(principal.id())
                 .orElseThrow(() -> new InvalidTokenException("User account not found"));
 
+        return AuthTokenResponse.from(tokenService.issueTokenPair(user));
+    }
+
+    public AuthTokenResponse loginWithGoogle(GoogleLoginRequest request) {
+        GoogleUserInfo googleUser = googleIdTokenVerifier.verify(request.idToken());
+        AppUser user = userRegistrationService.findOrCreateGoogleUser(googleUser);
         return AuthTokenResponse.from(tokenService.issueTokenPair(user));
     }
 
